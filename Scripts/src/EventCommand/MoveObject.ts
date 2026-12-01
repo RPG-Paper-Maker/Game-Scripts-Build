@@ -237,6 +237,7 @@ class MoveObject extends Base {
 				}
 			} else if (
 				this.kind === COMMAND_MOVE_KIND.CHANGE_SPEED ||
+				this.kind === COMMAND_MOVE_KIND.CHANGE_ANIMATION_SPEED ||
 				this.kind === COMMAND_MOVE_KIND.CHANGE_FREQUENCY
 			) {
 				const permanent = Utils.numberToBool(command[iterator.i++]);
@@ -247,6 +248,8 @@ class MoveObject extends Base {
 				});
 				if (this.kind === COMMAND_MOVE_KIND.CHANGE_SPEED) {
 					this.moves.push(this.changeSpeed);
+				} else if (this.kind === COMMAND_MOVE_KIND.CHANGE_ANIMATION_SPEED) {
+					this.moves.push(this.changeAnimationSpeed);
 				} else {
 					this.moves.push(this.changeFrequency);
 				}
@@ -1018,25 +1021,32 @@ class MoveObject extends Base {
 			return ORIENTATION.NONE;
 		}
 		const keys = ['centerX', 'centerZ', 'angleX', 'angleY', 'angleZ', 'scaleX', 'scaleY', 'scaleZ', 'opacity'];
+		const defaults = [50, 50, 0, 0, 0, 1, 1, 1, 1];
 		if (currentState.currentTime === -1) {
 			currentState.currentTime = 0;
-			currentState.transformStart = keys.map((key) => object.currentStateInstance[key].getValue() as number);
+			currentState.transformStart = keys.map((key, index) =>
+				Mathf.finiteOr(object.currentStateInstance[key].getValue(), defaults[index]),
+			);
 			currentState.transformEnd = parameters.values
 				.slice(0, 9)
 				.map((value: Model.DynamicValue, index: number) =>
-					parameters.checked[index] ? (value.getValue() as number) : currentState.transformStart[index],
+					parameters.checked[index]
+						? Mathf.finiteOr(value.getValue(), currentState.transformStart[index])
+						: currentState.transformStart[index],
 				);
 			currentState.transformPositionStart = object.position.clone();
 			currentState.transformCenterStart = object.currentCenterOffset.clone();
-			currentState.transformOffsetStart = [...object.transformationOffset];
+			currentState.transformOffsetStart = object.transformationOffset.map((value: number) =>
+				Mathf.finiteOr(value, 0),
+			);
 			currentState.transformOffsetEnd = parameters.values
 				.slice(9)
 				.map((value: Model.DynamicValue, index: number) =>
 					parameters.checked[index + 9]
-						? (value.getValue() as number)
+						? Mathf.finiteOr(value.getValue(), currentState.transformOffsetStart[index])
 						: currentState.transformOffsetStart[index],
 				);
-			currentState.transformTime = Math.max(0, (parameters.time.getValue() as number) * 1000);
+			currentState.transformTime = Math.max(0, Mathf.finiteOr(parameters.time.getValue(), 0) * 1000);
 			currentState.transformEquation = parameters.equation;
 		}
 		const duration = currentState.transformTime;
@@ -1048,10 +1058,13 @@ class MoveObject extends Base {
 			true,
 		);
 		for (let i = 0; i < keys.length; i++) {
+			if (!parameters.checked[i]) {
+				continue;
+			}
 			const value =
 				currentState.transformStart[i] +
 				(currentState.transformEnd[i] - currentState.transformStart[i]) * eased;
-			object.currentStateInstance[keys[i]].value = value;
+			object.currentStateInstance[keys[i]] = Model.DynamicValue.createNumberDouble(value);
 		}
 		const offset = currentState.transformOffsetStart.map(
 			(value: number, index: number) => value + (currentState.transformOffsetEnd[index] - value) * eased,
@@ -1217,6 +1230,32 @@ class MoveObject extends Base {
 			object.currentStateInstance.indexX = object.frame.value;
 			object.currentStateInstance.indexY = object.orientationEye;
 			object.changeState();
+		}
+		return ORIENTATION.NONE;
+	}
+
+	/**
+	 *  Function to change animation speed.
+	 *  @param {Record<string, any>} - currentState The current state of the event
+	 *  @param {MapObject} object - The object to move
+	 *  @param {Record<string, any>} - parameters The parameters
+	 *  @returns {Orientation}
+	 */
+	changeAnimationSpeed(
+		currentState: Record<string, any>,
+		object: MapObject,
+		parameters: Record<string, any>,
+	): ORIENTATION | boolean {
+		if (object) {
+			object.currentStateInstance.animationSpeedID = parameters.value.getValue() as number;
+			if (parameters.permanent) {
+				const options = this.getPermanentOptions(object);
+				if (options === null) {
+					return;
+				}
+				options.asid = object.currentStateInstance.animationSpeedID;
+			}
+			object.animationSpeed = object.getAnimationSpeed();
 		}
 		return ORIENTATION.NONE;
 	}

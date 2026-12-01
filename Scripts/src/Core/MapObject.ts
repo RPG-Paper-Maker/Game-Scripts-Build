@@ -10,6 +10,7 @@
 */
 
 import * as THREE from 'three';
+import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import {
 	CUSTOM_SHAPE_KIND,
 	ELEMENT_MAP_KIND,
@@ -99,6 +100,7 @@ class MapObject {
 	public previousMoveCommand: EventCommand.MoveObject;
 	public yMountain: number;
 	public speed: Model.DynamicValue;
+	public animationSpeed: Model.DynamicValue;
 	public frequency: Model.DynamicValue;
 	public properties: any[];
 	public states: number[];
@@ -606,6 +608,7 @@ class MapObject {
 				state.indexX = Utils.valueOrDefault(stateValue.gix, stateSystem.indexX);
 				state.indexY = Utils.valueOrDefault(stateValue.giy, stateSystem.indexY);
 				state.speedID = Utils.valueOrDefault(stateValue.sid, stateSystem.speedID);
+				state.animationSpeedID = Utils.valueOrDefault(stateValue.asid, stateSystem.animationSpeedID);
 				state.frequencyID = Utils.valueOrDefault(stateValue.fid, stateSystem.frequencyID);
 				state.moveAnimation = Utils.valueOrDefault(stateValue.ma, stateSystem.moveAnimation);
 				state.stopAnimation = Utils.valueOrDefault(stateValue.sa, stateSystem.stopAnimation);
@@ -901,10 +904,12 @@ class MapObject {
 		this.currentScale.set(1, 1, 1);
 		if (this.currentState !== null && !this.isNone() && (texture || isGltfNoTexture)) {
 			this.speed = Data.Systems.getSpeed(this.currentStateInstance.speedID);
+			this.animationSpeed = this.getAnimationSpeed();
 			this.frequency = Data.Systems.getFrequency(this.currentStateInstance.frequencyID);
+			this.frame.frames = this.getFrames();
 			this.frame.value =
-				this.currentStateInstance.indexX >= Data.Systems.FRAMES
-					? Data.Systems.FRAMES - 1
+				this.currentStateInstance.indexX >= this.frame.frames
+					? this.frame.frames - 1
 					: this.currentStateInstance.indexX;
 			if (!dontChangeOrientation) {
 				this.orientationEye = this.currentStateInstance.setWithCamera
@@ -915,15 +920,16 @@ class MapObject {
 			let result: [CustomGeometry, [number, StructMapElementCollision[]]];
 			const positionTranformation = Position.createFromVector3(this.position);
 			Core.ReactionInterpreter.currentObject = this;
-			positionTranformation.centerX = this.currentStateInstance.centerX.getValue() as number;
-			positionTranformation.centerZ = this.currentStateInstance.centerZ.getValue() as number;
-			positionTranformation.angleX = this.currentStateInstance.angleX.getValue() as number;
-			positionTranformation.angleY = this.currentStateInstance.angleY.getValue() as number;
-			positionTranformation.angleZ = this.currentStateInstance.angleZ.getValue() as number;
-			positionTranformation.scaleX = this.currentStateInstance.scaleX.getValue() as number;
-			positionTranformation.scaleY = this.currentStateInstance.scaleY.getValue() as number;
-			positionTranformation.scaleZ = this.currentStateInstance.scaleZ.getValue() as number;
-			positionTranformation.layer = this.positionLayer + (this.currentStateInstance.layer.getValue() as number);
+			const state = this.currentStateInstance;
+			positionTranformation.centerX = Mathf.finiteOr(state.centerX.getValue(), 50);
+			positionTranformation.centerZ = Mathf.finiteOr(state.centerZ.getValue(), 50);
+			positionTranformation.angleX = Mathf.finiteOr(state.angleX.getValue(), 0);
+			positionTranformation.angleY = Mathf.finiteOr(state.angleY.getValue(), 0);
+			positionTranformation.angleZ = Mathf.finiteOr(state.angleZ.getValue(), 0);
+			positionTranformation.scaleX = Mathf.finiteOr(state.scaleX.getValue(), 1);
+			positionTranformation.scaleY = Mathf.finiteOr(state.scaleY.getValue(), 1);
+			positionTranformation.scaleZ = Mathf.finiteOr(state.scaleZ.getValue(), 1);
+			positionTranformation.layer = this.positionLayer + Mathf.finiteOr(state.layer.getValue(), 0);
 			if (this.currentStateInstance.graphicKind === ELEMENT_MAP_KIND.OBJECT_3D) {
 				positionTranformation.x = -1 / 2;
 				positionTranformation.y = 0;
@@ -949,7 +955,7 @@ class MapObject {
 						if (objectData.gltfID !== -1 && isGltfNoTexture) {
 							const gltfShape = Data.Shapes.get(CUSTOM_SHAPE_KIND.GLTF, objectData.gltfID);
 							if (gltfShape?.gltfScene) {
-								this.gltfGroup = gltfShape.gltfScene.clone(true);
+								this.gltfGroup = SkeletonUtils.clone(gltfShape.gltfScene) as THREE.Group;
 								const s = objectData.scale;
 								this.gltfGroup.scale.set(
 									s * positionTranformation.scaleX,
@@ -1042,7 +1048,7 @@ class MapObject {
 					: Data.Pictures.get(PICTURE_KIND.CHARACTERS, this.currentStateInstance.graphicID);
 				this.width = isTileset
 					? this.currentStateInstance.rectTileset.width
-					: width / Data.Systems.SQUARE_SIZE / Data.Systems.FRAMES;
+					: width / Data.Systems.SQUARE_SIZE / picture.getFrames();
 				this.height = isTileset
 					? this.currentStateInstance.rectTileset.height
 					: height / Data.Systems.SQUARE_SIZE / picture.getRows();
@@ -1104,7 +1110,7 @@ class MapObject {
 					y = 0;
 					const { width, height } = Manager.GL.getMaterialTextureSize(material);
 					const picture = Data.Pictures.get(PICTURE_KIND.CHARACTERS, this.currentStateInstance.graphicID);
-					this.width = width / Data.Systems.SQUARE_SIZE / Data.Systems.FRAMES;
+					this.width = width / Data.Systems.SQUARE_SIZE / picture.getFrames();
 					this.height = height / Data.Systems.SQUARE_SIZE / picture.getRows();
 					this.contentWidth = picture.getLimit(this.width, this.height).width;
 					this.currentOrientationStop =
@@ -1212,6 +1218,7 @@ class MapObject {
 				this.currentState === null
 					? Model.DynamicValue.createNumberDouble(1)
 					: Data.Systems.getSpeed(this.currentStateInstance.speedID);
+			this.animationSpeed = this.currentState === null ? this.speed : this.getAnimationSpeed();
 			this.frequency =
 				this.currentState === null
 					? Model.DynamicValue.createNumberDouble(0)
@@ -1449,6 +1456,10 @@ class MapObject {
 	 *  @param {Vector3} position - Position to update
 	 */
 	updateBB(position: THREE.Vector3) {
+		if (this.boundingBoxSettings === null) {
+			this.removeBBFromScene();
+			return;
+		}
 		if (
 			this.currentStateInstance.graphicKind !== ELEMENT_MAP_KIND.OBJECT_3D &&
 			this.currentStateInstance.graphicID !== 0
@@ -1968,6 +1979,15 @@ class MapObject {
 	}
 
 	/**
+	 *  Get the animation speed of the current state (same as move speed if not set).
+	 *  @returns {Model.DynamicValue}
+	 */
+	getAnimationSpeed(): Model.DynamicValue {
+		const id = this.currentStateInstance.animationSpeedID;
+		return id === undefined || id === -1 ? this.speed : Data.Systems.getSpeed(id);
+	}
+
+	/**
 	 *  Update according to camera angle.
 	 *  @param {number} angle - The camera angle
 	 */
@@ -1988,7 +2008,8 @@ class MapObject {
 				// If moving, update frame
 				if (this.currentStateInstance.moveAnimation) {
 					frame = this.frame.update(
-						(Data.Systems.mapFrameDuration.getValue() as number) / (this.speed.getValue() as number),
+						(Data.Systems.mapFrameDuration.getValue() as number) /
+							(this.animationSpeed.getValue() as number),
 					);
 				}
 
@@ -2005,7 +2026,8 @@ class MapObject {
 			} else {
 				if (this.currentStateInstance.stopAnimation && !this.isClimbing) {
 					frame = this.frame.update(
-						(Data.Systems.mapFrameDuration.getValue() as number) / (this.speed.getValue() as number),
+						(Data.Systems.mapFrameDuration.getValue() as number) /
+							(this.animationSpeed.getValue() as number),
 					);
 				} else {
 					frame = this.frame.value !== this.currentStateInstance.indexX;
@@ -2494,7 +2516,7 @@ class MapObject {
 			} else {
 				w = (this.width * Data.Systems.SQUARE_SIZE) / width;
 				h = (this.height * Data.Systems.SQUARE_SIZE) / height;
-				x = (this.frame.value >= Data.Systems.FRAMES ? Data.Systems.FRAMES - 1 : this.frame.value) * w;
+				x = Math.min(this.frame.value, this.frame.frames - 1) * w;
 				y = this.isClimbing ? this.climbOrientation : this.orientation;
 				const p = Data.Pictures.get(PICTURE_KIND.CHARACTERS, this.currentStateInstance.graphicID);
 				if (this.currentOrientationClimbing || (this.currentStateInstance.climbAnimation && this.isClimbing)) {
@@ -2561,12 +2583,29 @@ class MapObject {
 		}
 	}
 
+	getFrames(): number {
+		const state = this.currentStateInstance;
+		if (
+			state &&
+			state.graphicID > 0 &&
+			(state.graphicKind === ELEMENT_MAP_KIND.SPRITES_FACE ||
+				state.graphicKind === ELEMENT_MAP_KIND.SPRITES_FIX ||
+				state.graphicKind === ELEMENT_MAP_KIND.FLOORS)
+		) {
+			const picture = Data.Pictures.get(PICTURE_KIND.CHARACTERS, state.graphicID);
+			if (picture) {
+				return picture.getFrames();
+			}
+		}
+		return Data.Systems.FRAMES;
+	}
+
 	/**
 	 *  Get the state index.
 	 *  @returns {number}
 	 */
 	getStateIndex(): number {
-		return this.frame.value + this.orientation * Data.Systems.FRAMES;
+		return this.frame.value + this.orientation * this.frame.frames;
 	}
 
 	/**
