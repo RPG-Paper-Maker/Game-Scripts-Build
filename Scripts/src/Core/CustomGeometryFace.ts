@@ -10,7 +10,6 @@
 */
 
 import * as THREE from 'three';
-import { Mathf } from '../Common';
 import { CustomGeometry } from './CustomGeometry';
 
 /**
@@ -24,6 +23,7 @@ export class CustomGeometryFace extends CustomGeometry {
 	public b_center: number[] = [];
 	public centerPoints: number[] = [];
 	public currentAngle: number = 0;
+	private static _scratchFaceRotation = new THREE.Matrix4();
 
 	constructor() {
 		super();
@@ -64,27 +64,54 @@ export class CustomGeometryFace extends CustomGeometry {
 			return;
 		}
 		this.currentAngle = angle;
-		const vertices = this.getVertices();
-		const vertex = new THREE.Vector3();
-		const center = new THREE.Vector3();
-		let ic = 0;
-		for (let i = 0, l = vertices.length; i < l; i += 3) {
-			ic = Math.floor(i / 12) * 3;
-			vertex.set(vertices[i], vertices[i + 1], vertices[i + 2]);
-			center.set(this.centerPoints[ic], this.centerPoints[ic + 1], this.centerPoints[ic + 2]);
-			Mathf.rotateVertex(vertex, center, a, axis, false);
-			this.b_vertices.push(vertex.x, vertex.y, vertex.z);
+		const position = this.getAttribute('position') as THREE.BufferAttribute;
+		if (!position) {
+			return;
 		}
-		this.setAttribute('position', new THREE.Float32BufferAttribute(this.b_vertices, 3));
+		const e = CustomGeometryFace._scratchFaceRotation.makeRotationAxis(axis, a).elements;
+		const vertices = position.array;
+		const centers = this.centerPoints;
+		for (let i = 0, l = vertices.length; i < l; i += 3) {
+			const ic = Math.floor(i / 12) * 3;
+			const cx = centers[ic];
+			const cy = centers[ic + 1];
+			const cz = centers[ic + 2];
+			const x = vertices[i] - cx;
+			const y = vertices[i + 1] - cy;
+			const z = vertices[i + 2] - cz;
+			vertices[i] = e[0] * x + e[4] * y + e[8] * z + cx;
+			vertices[i + 1] = e[1] * x + e[5] * y + e[9] * z + cy;
+			vertices[i + 2] = e[2] * x + e[6] * y + e[10] * z + cz;
+		}
+		position.needsUpdate = true;
 		this.boundingSphere = null;
-		this.b_vertices = [];
-		this.computeVertexNormals();
+		this.boundingBox = null;
+		const normal = this.getAttribute('normal') as THREE.BufferAttribute;
+		if (normal) {
+			CustomGeometryFace.rotateDirections(normal.array, e);
+			normal.needsUpdate = true;
+		}
+		if (this.layerDirs) {
+			CustomGeometryFace.rotateDirections(this.layerDirs, e);
+		}
+	}
+
+	private static rotateDirections(array: THREE.TypedArray, e: number[]) {
+		for (let i = 0, l = array.length; i < l; i += 3) {
+			const x = array[i];
+			const y = array[i + 1];
+			const z = array[i + 2];
+			array[i] = e[0] * x + e[4] * y + e[8] * z;
+			array[i + 1] = e[1] * x + e[5] * y + e[9] * z;
+			array[i + 2] = e[2] * x + e[6] * y + e[10] * z;
+		}
 	}
 
 	/**
 	 *  Update vertices, indices, and uvs buffer geometry attributes.
 	 */
 	updateAttributes() {
+		this.flushLayerDirs();
 		this.setAttribute('position', new THREE.Float32BufferAttribute(this.b_vertices, 3));
 		this.b_vertices = [];
 		this.setIndex(this.b_indices);
