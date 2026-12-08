@@ -498,7 +498,10 @@ class MoveObject extends Base {
 			object.previousOrientation = null;
 			object.previousMoveCommand = null;
 			object.otherMoveCommand = null;
-			if (!object.position.equals(currentState.autotileStartPosition)) {
+			if (
+				object.currentStateInstance?.graphicKind === ELEMENT_MAP_KIND.AUTOTILES &&
+				!object.position.equals(currentState.autotileStartPosition)
+			) {
 				void MapObject.refreshAutotilesAround(currentState.autotileStartPosition);
 				void MapObject.refreshAutotilesAround(object.position);
 			}
@@ -1140,7 +1143,8 @@ class MoveObject extends Base {
 				Scene.Map.current.scene.traverse((child) => {
 					if (
 						child.userData.mapObjectID === object.id &&
-						!!child.userData.isCaterpillarFollower === object.isCaterpillarFollower
+						!!child.userData.isCaterpillarFollower === object.isCaterpillarFollower &&
+						!!child.userData.isHero === !!object.isHero
 					) {
 						toRemove.push(child);
 					}

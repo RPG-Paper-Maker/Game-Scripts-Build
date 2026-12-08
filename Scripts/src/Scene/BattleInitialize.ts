@@ -243,6 +243,7 @@ class BattleInitialize {
 			Scene.Battle.WINDOW_DESCRIPTIONS_HEIGHT,
 			{
 				padding: WindowBox.HUGE_PADDING_BOX,
+				scrollable: true,
 			},
 		);
 		this.battle.windowChoicesItems = new WindowChoices(
@@ -262,6 +263,7 @@ class BattleInitialize {
 			Scene.Battle.WINDOW_DESCRIPTIONS_HEIGHT,
 			{
 				padding: WindowBox.HUGE_PADDING_BOX,
+				scrollable: true,
 			},
 		);
 	}
@@ -327,7 +329,7 @@ class BattleInitialize {
 	 */
 	public updateTransitionStartFade() {
 		if (this.battle.transitionColor) {
-			this.battle.transitionColorAlpha += Scene.Battle.TRANSITION_COLOR_VALUE;
+			this.battle.transitionColorAlpha += Scene.Battle.TRANSITION_COLOR_VALUE * Manager.Stack.elapsedFrames;
 			if (this.battle.transitionColorAlpha >= 1) {
 				this.battle.transitionColorAlpha = 1;
 				this.battle.transitionColor = false;
@@ -340,7 +342,7 @@ class BattleInitialize {
 			return;
 		}
 		if (this.battle.transitionColorAlpha > 0) {
-			this.battle.transitionColorAlpha -= Scene.Battle.TRANSITION_COLOR_VALUE;
+			this.battle.transitionColorAlpha -= Scene.Battle.TRANSITION_COLOR_VALUE * Manager.Stack.elapsedFrames;
 			if (this.battle.transitionColorAlpha <= 0) {
 				this.battle.transitionColorAlpha = 0;
 			}
