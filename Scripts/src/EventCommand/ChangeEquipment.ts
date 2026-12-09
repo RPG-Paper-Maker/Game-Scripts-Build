@@ -65,7 +65,7 @@ class ChangeEquipment extends Base {
 		let targets: Player[];
 		switch (this.selection) {
 			case 0:
-				targets = [Game.current.getHeroByInstanceID(this.heInstanceID.getValue() as number)];
+				targets = Game.current.getHeroTargetsByInstanceID(this.heInstanceID.getValue() as number, 'Change equipment');
 				break;
 			case 1:
 				targets = Game.current.getTeam(this.groupIndex);
@@ -80,6 +80,12 @@ class ChangeEquipment extends Base {
 					break; // Don't apply because not in inventory
 				}
 				item = new Item(kind, weaponArmorID, 0);
+			}
+			if (!item.system.getType().equipments[equipmentID] || !target.canEquipWeaponArmor(item, false)) {
+				console.warn(
+					`Change equipment: ${target.name} cannot equip "${item.system.name()}" in equipment slot ${equipmentID} (forbidden)`,
+				);
+				continue;
 			}
 			const previousEquip = target.equip[equipmentID];
 			if (previousEquip !== null && previousEquip.system.id !== weaponArmorID) {

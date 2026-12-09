@@ -29,6 +29,7 @@ import {
 	Autotiles,
 	Battler,
 	Camera,
+	FloorsChunks,
 	Frame,
 	Game,
 	MapObject,
@@ -91,6 +92,7 @@ class Map extends Base {
 	public weatherRotationsAngle: number[];
 	public weatherRotationsPoint: THREE.Vector3[];
 	public sunLight: THREE.DirectionalLight;
+	public floorsChunks: FloorsChunks;
 	public ambientLight: THREE.AmbientLight;
 	private _currentLightTotal = new THREE.Color();
 	public overflowSprites: globalThis.Map<string, Set<string>> = new globalThis.Map();
@@ -153,6 +155,7 @@ class Map extends Base {
 			Game.current.currentMapID = this.id;
 		}
 		this.scene = new THREE.Scene();
+		this.floorsChunks = new FloorsChunks(this.scene);
 
 		// Adding meshes for collision
 		this.collisions = [];
@@ -652,6 +655,10 @@ class Map extends Base {
 				}
 			});
 
+			for (const mapPortion of this.mapPortions) {
+				mapPortion?.updateSmallDetailsVisibility();
+			}
+
 			// Load the portions entering the ray
 			this.forEachPortionInRay(this.currentPortion, (i, j, k, x, y, z) => {
 				if (!inRay(i + offsetX, j + offsetY, k + offsetZ)) {
@@ -710,6 +717,19 @@ class Map extends Base {
 				}
 			}
 		}
+	}
+
+	/**
+	 *  Indicate if a global portion is close enough to the current portion to display its small details.
+	 *  @param {Portion} portion - The global portion
+	 *  @returns {boolean}
+	 */
+	isInSmallDetailsRay(portion: Portion): boolean {
+		const center = this.currentPortion;
+		return (
+			Math.max(Math.abs(portion.x - center.x), Math.abs(portion.y - center.y), Math.abs(portion.z - center.z)) <=
+			Data.Systems.PORTIONS_RAY_SMALL_DETAILS
+		);
 	}
 
 	/**
@@ -1175,6 +1195,7 @@ class Map extends Base {
 		for (const mapPortion of this.mapPortions) {
 			mapPortion?.updateLayerOffsets();
 		}
+		this.floorsChunks.setLayerDepth(layerDepthOffset);
 	}
 
 	/**
@@ -1186,6 +1207,22 @@ class Map extends Base {
 	getWeatherPosition(portionsRay: number, offset: boolean = true): number {
 		const area = (Constants.PORTION_SIZE * Constants.PORTION_SIZE) / Constants.BASIC_SQUARE_SIZE;
 		return Math.random() * (area * (portionsRay * 2 + 1)) - area * (portionsRay + (offset ? 0.5 : 0));
+	}
+
+	/**
+	 *  Get the center of the weather particles: at the camera height and in front of it, so that the box fills the view.
+	 *  @param {number} portionsRay - The weather portions ray
+	 *  @returns {THREE.Vector3}
+	 */
+	getWeatherCenter(portionsRay: number): THREE.Vector3 {
+		const camera = this.camera.getThreeCamera();
+		const area = (Constants.PORTION_SIZE * Constants.PORTION_SIZE) / Constants.BASIC_SQUARE_SIZE;
+		const direction = camera.getWorldDirection(new THREE.Vector3());
+		direction.y = 0;
+		return direction
+			.normalize()
+			.multiplyScalar(area * (portionsRay + 0.5))
+			.add(camera.position);
 	}
 
 	/**
@@ -1231,6 +1268,7 @@ class Map extends Base {
 		const initialYRotation = Interpreter.evaluate(options.initialYRotation) as number;
 		const portionsRay = options.portionsRay;
 		const particlesNumber = options.finalParticlesNumber;
+		const center = this.getWeatherCenter(portionsRay);
 		for (let i = 0; i < particlesNumber; i++) {
 			const x = this.getWeatherPosition(portionsRay);
 			const y = this.getWeatherPosition(portionsRay, false);
@@ -1238,7 +1276,7 @@ class Map extends Base {
 			vertices.push(x, y, z);
 			velocities.push(initialVelocity);
 			rotationsAngle.push(initialYRotation);
-			rotationsPoints.push(Scene.Map.current.camera.target.position.clone());
+			rotationsPoints.push(center.clone());
 		}
 		const geometry = new THREE.BufferGeometry();
 		geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
@@ -1258,11 +1296,7 @@ class Map extends Base {
 			material.map = texture;
 		}
 		points = new THREE.Points(geometry, material);
-		points.position.set(
-			Scene.Map.current.camera.target.position.x,
-			Scene.Map.current.camera.target.position.y,
-			Scene.Map.current.camera.target.position.z,
-		);
+		points.position.copy(center);
 		points.renderOrder = 100;
 		this.scene.add(points);
 		if (current) {
@@ -1349,6 +1383,7 @@ class Map extends Base {
 		const yAxis = new THREE.Vector3(0, 1, 0);
 		const particlesNumber = Math.round(options.particlesNumber);
 		const frames = Manager.Stack.elapsedFrames;
+		const center = this.getWeatherCenter(portionsRay);
 		points.geometry.drawRange.count = particlesNumber;
 		let y: number, v: THREE.Vector3;
 		for (let i = 0; i < particlesNumber; i++) {
@@ -1363,16 +1398,11 @@ class Map extends Base {
 					(portionsRay + 1);
 				velocities[i] = initialVelocity;
 				rotationsAngle[i] = initialYRotation;
-				rotationsPoints[i] = Scene.Map.current.camera.target.position.clone();
+				rotationsPoints[i] = center.clone();
 				positionAttribute.setX(i, this.getWeatherPosition(portionsRay));
 				positionAttribute.setZ(i, this.getWeatherPosition(portionsRay));
 			}
-			y -= Scene.Map.current.camera.target.position.y - points.position.y;
-			v = new THREE.Vector3(
-				positionAttribute.getX(i) - (Scene.Map.current.camera.target.position.x - points.position.x),
-				y,
-				positionAttribute.getZ(i) - (Scene.Map.current.camera.target.position.z - points.position.z),
-			);
+			v = new THREE.Vector3(positionAttribute.getX(i), y, positionAttribute.getZ(i));
 			rotationsAngle[i] +=
 				(((current ? this.addWeatherYRotation() : this.addPreviousWeatherYRotation()) * Math.PI) / 180) *
 				frames;
@@ -1386,11 +1416,7 @@ class Map extends Base {
 			positionAttribute.setY(i, v.y + velocities[i] * frames);
 		}
 		positionAttribute.needsUpdate = true;
-		points.position.set(
-			Scene.Map.current.camera.target.position.x,
-			Scene.Map.current.camera.target.position.y,
-			Scene.Map.current.camera.target.position.z,
-		);
+		points.position.copy(center);
 	}
 
 	/**
@@ -1414,13 +1440,15 @@ class Map extends Base {
 		const candidates: THREE.Object3D[] = [];
 		const clearanceCandidates: THREE.Object3D[] = [];
 		const meshSphere = new THREE.Sphere();
-		this.scene.updateMatrixWorld();
 		this.scene.traverse((object) => {
 			if (
 				!(object instanceof THREE.Mesh) ||
 				(!object.layers.isEnabled(1) && !object.userData.cameraVisualOccluder)
 			) {
 				return;
+			}
+			if (object.matrixAutoUpdate || object.parent !== this.scene) {
+				object.updateWorldMatrix(true, false);
 			}
 			const geometry = object.geometry;
 			if (!geometry.boundingSphere) {
@@ -1626,9 +1654,6 @@ class Map extends Base {
 
 		Manager.Profiler.end('objects');
 
-		this.updateWeather(false);
-		this.updateWeather();
-
 		// Update camera hiding
 		if (Game.current !== null && (Data.Systems.moveCameraOnBlockView.getValue() as number)) {
 			Manager.Profiler.begin('camHiding');
@@ -1678,6 +1703,9 @@ class Map extends Base {
 			}
 			Manager.Profiler.end('camHiding');
 		}
+
+		this.updateWeather(false);
+		this.updateWeather();
 
 		// Update portion
 		if (!this.loading && Scene.Map.current.updateCurrentPortion()) {
@@ -1983,6 +2011,7 @@ class Map extends Base {
 	 *  Draw the 3D scene.
 	 */
 	draw3D() {
+		this.floorsChunks.update();
 		Manager.Profiler.begin('lights');
 		this.limitObjectLightShadows();
 		Manager.Profiler.end('lights');

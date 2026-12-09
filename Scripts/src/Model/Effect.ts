@@ -201,8 +201,8 @@ export class Effect extends Base {
 						target,
 					}) as number;
 					const id = this.statusID.getValue() as number;
-					// Handle resistance
-					if (target.statusRes[id]) {
+					// Handle resistance (only when inflicting, not when healing)
+					if (this.isAddStatus && target.statusRes[id]) {
 						precision /= target.statusRes[id].multiplication;
 						precision -= target.statusRes[id].addition;
 					}
@@ -339,8 +339,10 @@ export class Effect extends Base {
 							Data.BattleSystems.getStatistic(Data.BattleSystems.getStatisticElementPercent(element))
 								.abbreviation
 						];
-					damage -= (damage * percentRes) / 100;
-					damage -= fixRes;
+					if (damage > 0) {
+						damage -= (damage * percentRes) / 100;
+						damage -= fixRes;
+					}
 				}
 				if (this.isDamageCritical) {
 					const critical = Interpreter.evaluate(this.damageCriticalFormula.getValue() as string, {
