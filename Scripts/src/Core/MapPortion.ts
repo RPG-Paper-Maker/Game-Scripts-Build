@@ -530,6 +530,7 @@ class MapPortion {
 				Manager.GL.applyShadowMaterials(mesh, obj.material);
 				mesh.layers.enable(1);
 				mesh.userData.staticCameraBlocker = true;
+				mesh.userData.cameraWall = true;
 				this.staticWallsList.push(mesh);
 				MapPortion.freezeTransform(mesh);
 				Scene.Map.current.scene.add(mesh);
@@ -666,7 +667,7 @@ class MapPortion {
 					}
 					// Still register collision even though rendering uses the GLTF scene directly
 					const gltfObj3D = new Object3DCustom(v, datas);
-					const gltfCollision = gltfObj3D.updateGeometry(new CustomGeometry(), position, 0);
+					const gltfCollision = gltfObj3D.updateGeometry(new CustomGeometry(), position, 0, true);
 					this.updateCollision(
 						this.boundingBoxesObjects3D,
 						gltfCollision[1],

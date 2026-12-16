@@ -10,11 +10,13 @@
 */
 
 export * from './Collisions';
+export * from './Debug';
 export * from './Events';
 export * from './GL';
 export * from './Plugins';
 export * from './Profiler';
 export * from './ShadowTint';
+export * from './Silhouette';
 export * from './Songs';
 export * from './Stack';
 export * from './Videos';
