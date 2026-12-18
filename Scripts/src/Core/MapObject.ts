@@ -59,6 +59,7 @@ interface StructSearchResult {
 class MapObject {
 	public static SPEED_NORMAL = 0.004666;
 	public static MAX_MOVE_SUBSTEPS = 4;
+	public static MOVE_BLOCKED_RETRIES = 2;
 	public static MAX_MOVE_UPDATE_DISTANCE = 32;
 	private static EMPTY_PARAMETERS: Map<number, Model.DynamicValue> = new Map();
 	private static SHADOW_LIGHT_POSITION = new THREE.Vector3();
@@ -76,6 +77,7 @@ class MapObject {
 	public previousPosition: THREE.Vector3;
 	public mesh: THREE.Mesh<CustomGeometry, THREE.MeshPhongMaterial>;
 	public meshBoundingBox: THREE.Mesh<CustomGeometry, THREE.Material | THREE.Material[]>[];
+	public meshTriggerBoundingBox: THREE.Mesh<CustomGeometry, THREE.Material | THREE.Material[]>[] = [];
 	public currentBoundingBox: THREE.Mesh<CustomGeometry, THREE.Material | THREE.Material[]>;
 	public boundingBoxSettings: Record<string, any>;
 	public landCollision: StructMapElementCollision;
@@ -579,7 +581,7 @@ class MapObject {
 			stateValue = mapStatesOpts[stateSystem.id - 1];
 			state = stateSystem.copyInstance();
 			this.statesInstance[i] = state;
-			if (stateValue !== undefined) {
+			if (stateValue) {
 				state.graphicID = Utils.valueOrDefault(stateValue.gid, stateSystem.graphicID);
 				state.graphicKind = Utils.valueOrDefault(stateValue.gk, stateSystem.graphicKind);
 				state.rectTileset = stateValue.gt
@@ -1225,7 +1227,8 @@ class MapObject {
 			this.updateAngle(angle);
 		} else {
 			this.mesh = null;
-			this.boundingBoxSettings = null;
+			this.boundingBoxSettings =
+				this.currentState !== null && this.isNone() ? { b: [[0, 0.5, 0, 1, 1, 1, 0, 0, 0]], squares: [] } : null;
 			this.landCollision = null;
 			this.landCollisions = [];
 			this.speed =
@@ -1239,7 +1242,11 @@ class MapObject {
 					: Data.Systems.getFrequency(this.currentStateInstance.frequencyID);
 			this.width = 0;
 			this.height = 0;
+			if (this.boundingBoxSettings) {
+				this.updateBB(this.position);
+			}
 		}
+		this.updateTriggerBB(this.position);
 
 		this.updateTerrain();
 		if (!keepLights) {
@@ -1361,6 +1368,7 @@ class MapObject {
 		}
 		// No collision box: still detect terrain height without blocking
 		if (l === 0) {
+			this.currentBoundingBox = null;
 			result = Manager.Collisions.checkRay(this.position, position, this, []);
 			if (result[1] !== null) {
 				yMountain = result[1];
@@ -1373,7 +1381,9 @@ class MapObject {
         on top */
 		if (!blocked && yMountain !== null) {
 			const yDelta = yMountain - this.position.y;
-			position.setY(this.position.y + Math.sign(yDelta) * Math.min(Math.abs(yDelta), distance));
+			position.setY(
+				l === 0 ? yMountain : this.position.y + Math.sign(yDelta) * Math.min(Math.abs(yDelta), distance),
+			);
 			this.updateBBPosition(position);
 			for (i = 0; i < l; i++) {
 				this.currentBoundingBox = this.meshBoundingBox[i];
@@ -1439,12 +1449,59 @@ class MapObject {
 				return true;
 			}
 		}
-		// If no bounding box, use only one square by default
 		if (l === 0) {
-			Manager.Collisions.applyBoxSpriteTransforms(Manager.Collisions.BB_BOX_DEFAULT_DETECTION, [
-				this.position.x,
-				this.position.y + 0.5,
-				this.position.z,
+			const settings = this.getTriggerBBSettings();
+			const box = Manager.Collisions.BB_BOX_DEFAULT_DETECTION;
+			for (const bb of settings ?? [null]) {
+				this.updateTriggerMeshBBPosition(box, bb, this.position);
+				if (
+					Manager.Collisions.obbVSobb(
+						<CustomGeometry>box.geometry,
+						<CustomGeometry>Manager.Collisions.getBBBoxDetection(true).geometry,
+						settings !== null,
+					)
+				) {
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+
+	/**
+	 *  Get the bounding boxes settings used only for detection (through
+	 *  option), or null if the default one square box should be used.
+	 *  @returns {number[][]}
+	 */
+	getTriggerBBSettings(): number[][] {
+		const kind = this.currentStateInstance?.graphicKind;
+		if (
+			this.currentStateInstance?.through &&
+			this.boundingBoxSettings?.b?.length > 0 &&
+			(kind === ELEMENT_MAP_KIND.SPRITES_FIX ||
+				kind === ELEMENT_MAP_KIND.SPRITES_FACE ||
+				kind === ELEMENT_MAP_KIND.OBJECT_3D)
+		) {
+			return this.boundingBoxSettings.b;
+		}
+		return null;
+	}
+
+	/**
+	 *  Update a detection only bounding box mesh position.
+	 *  @param {THREE.Mesh} mesh - The mesh to update
+	 *  @param {number[]} bbSettings - The bounding box settings, or null for
+	 *  the default one square box
+	 *  @param {Vector3} position - Position to update
+	 */
+	updateTriggerMeshBBPosition(mesh: THREE.Mesh, bbSettings: number[], position: THREE.Vector3) {
+		if (bbSettings) {
+			this.updateMeshBBPosition(mesh, bbSettings, position);
+		} else {
+			Manager.Collisions.applyBoxSpriteTransforms(mesh, [
+				position.x,
+				position.y + 0.5,
+				position.z,
 				1,
 				1,
 				1,
@@ -1452,17 +1509,38 @@ class MapObject {
 				0,
 				0,
 			]);
-			if (
-				Manager.Collisions.obbVSobb(
-					<CustomGeometry>Manager.Collisions.BB_BOX_DEFAULT_DETECTION.geometry,
-					<CustomGeometry>Manager.Collisions.getBBBoxDetection(true).geometry,
-					false,
-				)
-			) {
-				return true;
-			}
 		}
-		return false;
+	}
+
+	/**
+	 *  Update the detection only bounding boxes meshes displayed with the
+	 *  show BB debug option.
+	 *  @param {Vector3} position - Position to update
+	 */
+	updateTriggerBB(position: THREE.Vector3) {
+		this.removeTriggerBBFromScene();
+		if (!Data.Systems.showBB || this.currentState === null || this.meshBoundingBox.length > 0) {
+			return;
+		}
+		const settings = this.getTriggerBBSettings();
+		for (const bb of settings ?? [null]) {
+			const box = Manager.Collisions.createBox();
+			box.material = Manager.Collisions.BB_MATERIAL_TRIGGER;
+			this.updateTriggerMeshBBPosition(box, bb, position);
+			this.meshTriggerBoundingBox.push(box);
+			Scene.Map.current.scene.add(box);
+		}
+	}
+
+	/**
+	 *  Remove the detection only bounding boxes meshes from scene.
+	 */
+	removeTriggerBBFromScene() {
+		for (const box of this.meshTriggerBoundingBox) {
+			Scene.Map.current?.scene.remove(box);
+			box.geometry.dispose();
+		}
+		this.meshTriggerBoundingBox = [];
 	}
 
 	/**
@@ -1472,9 +1550,12 @@ class MapObject {
 	updateBB(position: THREE.Vector3) {
 		if (this.boundingBoxSettings === null) {
 			this.removeBBFromScene();
+			this.updateTriggerBB(position);
 			return;
 		}
+		const isNone = this.isNone();
 		if (
+			!isNone &&
 			this.currentStateInstance.graphicKind !== ELEMENT_MAP_KIND.OBJECT_3D &&
 			this.currentStateInstance.graphicID !== 0
 		) {
@@ -1484,51 +1565,41 @@ class MapObject {
 				] ?? [];
 		}
 		this.removeBBFromScene();
+		const isSprite =
+			!isNone &&
+			(this.currentStateInstance.graphicKind === ELEMENT_MAP_KIND.SPRITES_FIX ||
+				this.currentStateInstance.graphicKind === ELEMENT_MAP_KIND.SPRITES_FACE);
+		if (isSprite) {
+			this.boundingBoxSettings.b = [];
+			for (let i = 0, l = this.boundingBoxSettings.squares.length; i < l; i++) {
+				this.boundingBoxSettings.b.push(
+					CollisionSquare.getBB(this.boundingBoxSettings.squares[i], this.width, this.height),
+				);
+			}
+		}
 		// If state option through, ignore BB
 		if (this.currentStateInstance.through) {
+			this.updateTriggerBB(position);
 			return;
 		}
 		let box: THREE.Mesh<CustomGeometry, THREE.Material | THREE.Material[]>;
+		if (isNone) {
+			box = Manager.Collisions.createBox();
+			this.updateMeshBBPosition(box, this.boundingBoxSettings.b[0], position);
+			this.meshBoundingBox.push(box);
+			this.addBBToScene();
+			this.updateTriggerBB(position);
+			return;
+		}
 		switch (this.currentStateInstance.graphicKind) {
 			case ELEMENT_MAP_KIND.SPRITES_FIX:
 			case ELEMENT_MAP_KIND.SPRITES_FACE: {
-				this.boundingBoxSettings.b = [];
-				for (let i = 0, l = this.boundingBoxSettings.squares.length; i < l; i++) {
-					this.boundingBoxSettings.b.push(
-						CollisionSquare.getBB(this.boundingBoxSettings.squares[i], this.width, this.height),
-					);
-					if (this.currentStateInstance.graphicKind === ELEMENT_MAP_KIND.SPRITES_FIX) {
-						box = Manager.Collisions.createBox();
-						Manager.Collisions.applyBoxSpriteTransforms(
-							box,
-							[
-								position.x + this.currentScale.x * this.boundingBoxSettings.b[i][0],
-								position.y + this.currentScale.y * this.boundingBoxSettings.b[i][1],
-								position.z + this.currentScale.z * this.boundingBoxSettings.b[i][2],
-								this.currentScale.x * this.boundingBoxSettings.b[i][3],
-								this.currentScale.y * this.boundingBoxSettings.b[i][4],
-								this.currentScale.z * this.boundingBoxSettings.b[i][5],
-								this.currentAngle.y,
-								this.currentAngle.x,
-								this.currentAngle.z,
-							],
-							true,
-							[0, this.boundingBoxSettings.b[i][1] / 2, 0],
-						);
-					} else {
-						box = Manager.Collisions.createOrientedBox();
-						Manager.Collisions.applyOrientedBoxTransforms(box, [
-							position.x + this.currentScale.x * this.boundingBoxSettings.b[i][0],
-							position.y + this.currentScale.y * this.boundingBoxSettings.b[i][1],
-							position.z + this.currentScale.x * this.boundingBoxSettings.b[i][2],
-							this.currentScale.x * this.boundingBoxSettings.b[i][3],
-							this.currentScale.y * this.boundingBoxSettings.b[i][4],
-							1,
-							0,
-							0,
-							0,
-						]);
-					}
+				for (let i = 0, l = this.boundingBoxSettings.b.length; i < l; i++) {
+					box =
+						this.currentStateInstance.graphicKind === ELEMENT_MAP_KIND.SPRITES_FIX
+							? Manager.Collisions.createBox()
+							: Manager.Collisions.createOrientedBox();
+					this.updateMeshBBPosition(box, this.boundingBoxSettings.b[i], position);
 					this.meshBoundingBox.push(box);
 				}
 				break;
@@ -1555,6 +1626,7 @@ class MapObject {
 				break;
 		}
 		this.addBBToScene();
+		this.updateTriggerBB(position);
 	}
 
 	/**
@@ -1567,6 +1639,12 @@ class MapObject {
 				this.updateMeshBBPosition(this.meshBoundingBox[i], this.boundingBoxSettings.b[i], position);
 			}
 		}
+		if (this.meshTriggerBoundingBox.length > 0) {
+			const settings = this.getTriggerBBSettings();
+			for (let i = 0, l = this.meshTriggerBoundingBox.length; i < l; i++) {
+				this.updateTriggerMeshBBPosition(this.meshTriggerBoundingBox[i], settings?.[i] ?? null, position);
+			}
+		}
 	}
 
 	/**
@@ -1577,10 +1655,39 @@ class MapObject {
 		if (!mesh) {
 			return;
 		}
-		if (
-			this.currentStateInstance.graphicKind === ELEMENT_MAP_KIND.SPRITES_FIX ||
-			this.currentStateInstance.graphicKind === ELEMENT_MAP_KIND.OBJECT_3D
-		) {
+		if (this.isNone()) {
+			Manager.Collisions.applyBoxSpriteTransforms(mesh, [
+				position.x + bbSettings[0],
+				position.y + bbSettings[1],
+				position.z + bbSettings[2],
+				bbSettings[3],
+				bbSettings[4],
+				bbSettings[5],
+				0,
+				0,
+				0,
+			]);
+		} else if (this.currentStateInstance.graphicKind === ELEMENT_MAP_KIND.SPRITES_FIX) {
+			const offsetX = this.currentScale.x * bbSettings[0];
+			const offsetY = this.currentScale.y * bbSettings[1];
+			const offsetZ = this.currentScale.z * bbSettings[2];
+			Manager.Collisions.applyBoxSpriteTransforms(
+				mesh,
+				[
+					position.x,
+					position.y,
+					position.z,
+					this.currentScale.x * bbSettings[3],
+					this.currentScale.y * bbSettings[4],
+					this.currentScale.z * bbSettings[5],
+					this.currentAngle.y,
+					this.currentAngle.x,
+					this.currentAngle.z,
+				],
+				true,
+				[-offsetX, -offsetY, -offsetZ],
+			);
+		} else if (this.currentStateInstance.graphicKind === ELEMENT_MAP_KIND.OBJECT_3D) {
 			Manager.Collisions.applyBoxSpriteTransforms(
 				mesh,
 				[
@@ -1654,7 +1761,12 @@ class MapObject {
 		let isClimbing = this.isClimbing;
 		let o = ORIENTATION.NONE;
 		for (let step = 0; step < stepCount; step++) {
-			const [position, stepClimbing, stepO] = this.getFuturPosition(orientation, stepDistance, angle);
+			let tryDistance = stepDistance;
+			let [position, stepClimbing, stepO] = this.getFuturPosition(orientation, tryDistance, angle);
+			for (let retry = 0; retry < MapObject.MOVE_BLOCKED_RETRIES && position.equals(this.position); retry++) {
+				tryDistance /= 2;
+				[position, stepClimbing, stepO] = this.getFuturPosition(orientation, tryDistance, angle);
+			}
 			isClimbing = stepClimbing;
 			if (stepO !== ORIENTATION.NONE) {
 				o = stepO;
@@ -1663,7 +1775,10 @@ class MapObject {
 				break;
 			}
 			this.position.set(position.x, position.y, position.z);
-			distance += stepDistance;
+			distance += tryDistance;
+			if (tryDistance < stepDistance) {
+				break;
+			}
 		}
 		this.updateBBPosition(this.position);
 		if (this.previousOrientation !== null) {
@@ -1951,6 +2066,7 @@ class MapObject {
 			}
 		}
 		this.meshBoundingBox = [];
+		this.removeTriggerBBFromScene();
 	}
 
 	/**
@@ -1995,6 +2111,31 @@ class MapObject {
 			}
 		}
 		return test;
+	}
+
+	/**
+	 *  Check if this object would react to an event.
+	 *  @param {boolean} isSystem - Boolean indicating if it is an event System
+	 *  @param {number} eventID - The event ID
+	 *  @param {Map<number, DynamicValue>} parameters - List of all the parameters
+	 *  @param {number[]} states - The states to check
+	 *  @returns {boolean}
+	 */
+	canReceiveEvent(
+		isSystem: boolean,
+		eventID: number,
+		parameters: Map<number, DynamicValue>,
+		states: number[],
+	): boolean {
+		if ((this.system.isEventFrame && this.receivedOneEvent) || this.removed) {
+			return false;
+		}
+		for (const state of states) {
+			if (this.system.getReactions(isSystem, eventID, state, parameters).length > 0) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/**
@@ -2286,7 +2427,12 @@ class MapObject {
 					);
 					group.add(parent);
 				}
-				light = new THREE.PointLight(color, intensity, settings.distance.getValue() as number);
+				light = new THREE.PointLight(
+					color,
+					intensity,
+					settings.distance.getValue() as number,
+					settings.decay.getValue() as number,
+				);
 				break;
 			}
 			case 1: {
@@ -2303,6 +2449,7 @@ class MapObject {
 					settings.distance.getValue() as number,
 					THREE.MathUtils.degToRad(settings.angle.getValue() as number),
 					settings.penumbra.getValue() as number,
+					settings.decay.getValue() as number,
 				);
 				target = spot.target;
 				parent.add(target);
@@ -2320,7 +2467,12 @@ class MapObject {
 				light = new THREE.HemisphereLight(color, settings.groundColor.getValue() as string, intensity);
 				break;
 			default:
-				light = new THREE.PointLight(color, intensity, settings.distance.getValue() as number);
+				light = new THREE.PointLight(
+					color,
+					intensity,
+					settings.distance.getValue() as number,
+					settings.decay.getValue() as number,
+				);
 				break;
 		}
 		if (
@@ -2376,6 +2528,7 @@ class MapObject {
 			);
 			if (light instanceof THREE.PointLight || light instanceof THREE.SpotLight) {
 				light.distance = settings.distance.getValue() as number;
+				light.decay = settings.decay.getValue() as number;
 			}
 			if (
 				light instanceof THREE.SpotLight ||

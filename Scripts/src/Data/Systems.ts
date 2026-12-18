@@ -76,6 +76,7 @@ export type SystemsJSON = {
 	bfd?: string;
 	bfad?: string;
 	battlersColumns?: number;
+	bms?: number;
 	autotilesFrames?: number;
 	autotilesFrameDuration?: number;
 	saveSlots?: number;
@@ -151,6 +152,7 @@ export class Systems {
 	public static battlersFrameDuration: string;
 	public static battlersFrameAttackingDuration: string;
 	public static battlersColumns: number;
+	public static battlersMenuScale: number;
 	public static autotilesFrames: number;
 	public static autotilesFrameDuration: number;
 	public static priceSoldItem: DynamicValue;
@@ -390,14 +392,9 @@ export class Systems {
 		Platform.setWindowTitle(this.projectName.name());
 
 		// Screen resolution + antialiasing
-		let w = json.sw;
-		let h = json.sh;
-		let isScreenWindow = json.isw;
-		if (!Platform.isModeTestNormal()) {
-			w = 1280;
-			h = 720;
-			isScreenWindow = true;
-		}
+		const w = json.sw;
+		const h = json.sh;
+		const isScreenWindow = json.isw;
 		this.windowWidth = w;
 		this.windowHeight = h;
 		this.isScreenWindow = isScreenWindow;
@@ -433,6 +430,7 @@ export class Systems {
 		this.battlersFrameDuration = Utils.valueOrDefault(json.bfd, 'Common.Mathf.random(250, 300)');
 		this.battlersFrameAttackingDuration = Utils.valueOrDefault(json.bfad, '200');
 		this.battlersColumns = Utils.valueOrDefault(json.battlersColumns, 9);
+		this.battlersMenuScale = Utils.valueOrDefault(json.bms, 1.5);
 		this.autotilesFrames = Utils.valueOrDefault(json.autotilesFrames, 4);
 		this.autotilesFrameDuration = Utils.valueOrDefault(json.autotilesFrameDuration, 150);
 		this.saveSlots = Utils.valueOrDefault(json.saveSlots, 4);
@@ -455,9 +453,12 @@ export class Systems {
 			Manager.Collisions.BB_MATERIAL.wireframe = true;
 			Manager.Collisions.BB_MATERIAL_DETECTION.color.setHex(0x00f2ff);
 			Manager.Collisions.BB_MATERIAL_DETECTION.wireframe = true;
+			Manager.Collisions.BB_MATERIAL_TRIGGER.color.setHex(0x00ff00);
+			Manager.Collisions.BB_MATERIAL_TRIGGER.wireframe = true;
 		}
 		Manager.Collisions.BB_MATERIAL.visible = this.showBB;
 		Manager.Collisions.BB_MATERIAL_DETECTION.visible = this.showBB;
+		Manager.Collisions.BB_MATERIAL_TRIGGER.visible = this.showBB;
 		this.showFPS = Utils.valueOrDefault(json.fps, false);
 		this.ignoreAssetsLoadingErrors = true; //TODO
 

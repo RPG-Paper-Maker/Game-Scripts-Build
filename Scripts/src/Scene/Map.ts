@@ -108,6 +108,7 @@ class Map extends Base {
 	/** A light that already casts counts as this much closer (squared distance), so shadows do not flicker. */
 	public static LIGHT_SHADOW_STICKINESS = 0.8;
 	public static LIGHT_SHADOW_MIN_BRIGHTNESS = 0.03;
+	public static LIGHT_SHADOW_MAX_RANGE = 500;
 	public static LIGHT_SHADOW_PASSES_PER_FRAME = 6;
 	private lightShadowFrame = 0;
 	private _lightCullMatrix = new THREE.Matrix4();
@@ -125,6 +126,7 @@ class Map extends Base {
 	private heroJumpStartPosition: THREE.Vector3 | null = null;
 	private heroJumpProgress: number = 0;
 	private previousLayerDepthOffset: number = -1;
+	private cameraHidingDelayTime: number = 0;
 
 	constructor(
 		id: number,
@@ -1667,6 +1669,16 @@ class Map extends Base {
 			const upperCenter = hero.position.clone();
 			upperCenter.y += hero.height * 0.9;
 			this.updateCameraHiding([upperCenter]);
+			if (this.camera.isHiding() !== (previousHidingDistance !== -1)) {
+				this.cameraHidingDelayTime += Manager.Stack.elapsedTime;
+				if (this.cameraHidingDelayTime < Camera.HIDING_DELAY) {
+					this.camera.hidingDistance = previousHidingDistance;
+				} else {
+					this.cameraHidingDelayTime = 0;
+				}
+			} else {
+				this.cameraHidingDelayTime = 0;
+			}
 			if (this.camera.isHiding()) {
 				if (previousHidingDistance === -1) {
 					this.camera.hidingCurrent = this.camera.hidingDistance;
@@ -1982,7 +1994,11 @@ class Map extends Base {
 			let inView = true;
 			if (light.castShadow) {
 				const strength = Math.max(light.color.r, light.color.g, light.color.b) * light.intensity;
-				let range = Math.sqrt(strength / (Math.PI * Scene.Map.LIGHT_SHADOW_MIN_BRIGHTNESS));
+				let range =
+					light.decay > 0
+						? Math.pow(strength / (Math.PI * Scene.Map.LIGHT_SHADOW_MIN_BRIGHTNESS), 1 / light.decay)
+						: Infinity;
+				range = Math.min(range, Scene.Map.LIGHT_SHADOW_MAX_RANGE);
 				if (light.distance > 0) {
 					range = Math.min(range, light.distance);
 				} else {
